@@ -149,6 +149,7 @@ remembers the last version you packaged and suggests the next one (1.0.0 → 1.0
 
 ### Changes
 
+- **1.1.1**: deleting the only remaining chat in History works (it used to stay until Delete all).
 - **1.1.0**: "Use your own model" moved into the model library: **Import folder…** takes any MLC
   model folder as well as saved models, a web address can be pasted into the search box, and your
   models have **Remove** on their row. Adding a folder now also works when the page is opened as a file.
