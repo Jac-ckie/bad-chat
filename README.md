@@ -58,7 +58,7 @@ when you reopen the page. **Use** switches to a model (downloading it if needed)
 can be deleted again. **Save to device** (on a downloaded model's row in the library) copies the model's files out of the browser onto your disk: into a folder you choose in Chrome/Edge, or as one `.zip` in other browsers (up to about 4 GB). The result is a normal MLC model folder plus `local-llm-model.json`, which records where each file belongs. **Import folder…** / **Import .zip…** at the bottom of the library put it back, on this or another computer, without downloading it again (handy as a backup, for offline machines, or after Clear storage). **Clear storage** (under the model button in the sidebar, and at the bottom of the model library, which also shows how much space the site uses) removes every downloaded model at once, whether the page was opened as a file or served; chats and settings are kept. Downloaded (or used) models stay saved in this browser across restarts until you delete them or clear the site's data; note that opening the page as a file and from `localhost` counts as two different sites with separate storage. Models your GPU can't run (16-bit shaders missing) are marked. The model you
 used last loads automatically when you open the page. If loading fails, the page explains why
 (blocked download, out of memory, missing GPU feature, storage full) and offers a fix. Background
-downloads work both when the page is opened as a file (models are kept in IndexedDB) and when it is
+downloads work both when the page is opened as a file (models are kept in the browser's Cache Storage either way) and when it is
 served (`python3 -m http.server`, models are kept in Cache Storage).
 
 **Replies**: Markdown is rendered (headings, lists, tables, links), with syntax-highlighted
@@ -149,6 +149,14 @@ remembers the last version you packaged and suggests the next one (1.0.0 → 1.0
 
 ### Changes
 
+- **1.2.2**: fixes downloads stalling or failing when the page is opened as a file. In that mode
+  models were kept in IndexedDB, which refuses any single file over ~127 MB, so bigger models
+  (for example Qwen3 1.7B q4f32) kept retrying and then failed. Models now go to Cache Storage
+  in both modes; anything downloaded by an older version is moved across once on first start.
+  Also undoes the 8 MB pieces from 1.2.1: measured on real Hugging Face downloads they were
+  slower (about 75 MB/s against 120–170 MB/s for whole files), because every piece pays for a
+  redirect and a wait before its first byte. Whole files, 6 at a time, largest first, are back.
+  If Hugging Face asks the page to slow down (429), it waits as long as asked before retrying.
 - **1.2.1**: downloads no longer slow down near the end: the ~32 MB weight files are fetched as 8 MB
   pieces (HTTP range requests) so all 6 connections stay busy until the last piece (whole files if a
   server doesn't support ranges). The speed and time left now reflect the last few seconds, not the

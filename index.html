@@ -695,7 +695,7 @@ import("https://cdn.jsdelivr.net/npm/dompurify@3.4.18/dist/purify.es.mjs").then(
 import("https://cdn.jsdelivr.net/npm/@highlightjs/cdn-assets@11.12.0/es/highlight.min.js").then((m) => { md.hljs = m.default; }).catch((e) => console.warn("Syntax highlighting unavailable", e));
 const LIB_URL = "https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.89/+esm";
 // Version of this page (bump on every change), and of the WebLLM library it runs models with.
-const APP_VERSION = "1.2.1";
+const APP_VERSION = "1.2.2";
 const WEBLLM_VERSION = LIB_URL.match(/@(\d+\.\d+\.\d+)/)[1];
 import * as webllm from "https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.89/+esm";
 
@@ -719,8 +719,6 @@ const modelSel = $("model"), loadBtn = $("load"), clearBtn = $("clear");
 const input = $("input"), sendBtn = $("send"), log = $("log"), chat = $("chat");
 const statusEl = $("status"), bar = $("bar").firstElementChild;
 
-// Opened by double-clicking (file://): the browser's Cache Storage isn't available there, so keep
-// downloaded models in IndexedDB instead.
 // Models you added yourself (Import folder… or a web address in the library), stored in this browser.
 const CUSTOM_KEY = "local-llm-custom-models";
 let customModels = [];
@@ -728,7 +726,6 @@ try { customModels = JSON.parse(localStorage.getItem(CUSTOM_KEY) || "[]").filter
 const APP_CONFIG = {
   ...webllm.prebuiltAppConfig,
   model_list: [...customModels.map((c) => c.record), ...webllm.prebuiltAppConfig.model_list],
-  ...(location.protocol === "file:" ? { cacheBackend: "indexeddb" } : {}),
 };
 const DEFAULT_MODEL = "Llama-3.2-1B-Instruct-q4f16_1-MLC";
 const PRESETS = [
@@ -854,6 +851,29 @@ async function refreshDownloaded() {
   }
   for (const id of loadedModels) set.add(id); // a loaded model is in the cache by definition
   downloaded = set;
+}
+// Up to 1.2.2, a page opened as a file kept models in IndexedDB. IndexedDB refuses any single file over
+// ~127 MB (the bigger models have shards that size), so everything now goes to Cache Storage, which works
+// on file:// too. Move anything left in the old place across once, file by file, then drop the old store.
+async function moveOldModels() {
+  if (!("caches" in window) || !indexedDB.databases) return;
+  let names; try { names = (await indexedDB.databases()).map((d) => d.name).filter((n) => /^webllm\/(model|config|wasm)$/.test(n || "")); } catch { return; }
+  if (!names.length) return;
+  const before = statusEl.textContent;
+  setStatus("Moving downloaded models to the new storage (one time)…");
+  for (const name of names) {
+    const from = idbStore(name), to = await cacheStore(name);
+    try {
+      const keys = await from.keys(); let i = 0;
+      for (const url of keys) {
+        setStatus(`Moving downloaded models to the new storage (one time)… ${++i}/${keys.length}`);
+        if (!(await to.has(url))) { const b = await from.blob(url); if (b) await to.put(url, b, /\.json$/.test(url)); }
+      }
+      idbStores.delete(name);
+      await new Promise((res) => { const r = indexedDB.deleteDatabase(name); r.onsuccess = r.onerror = r.onblocked = res; });
+    } catch (e) { console.warn("couldn't move", name, e); } // left in place; try again next time
+  }
+  setStatus(before);
 }
 async function markCached() {
   await refreshDownloaded();
@@ -1372,7 +1392,6 @@ async function cacheStore(name) {
     putResponse: (url, res) => c.put(url, res),
   };
 }
-const DL_PIECE = 8 * 1024 * 1024; // size of one range request for big files
 const DL_PARALLEL = 6; // files fetched at once; HF serves over HTTP/2, so more lanes keep the line busy
 const sleepFor = (ms, signal) => new Promise((res, rej) => {
   const t = setTimeout(res, ms);
@@ -1426,7 +1445,7 @@ async function downloadModel(q, outerSignal) {
         const count = (n) => { counted += n; onBytes?.(n); };
         try {
           const r = await realFetch(url, { signal });
-          if (!r.ok) throw Object.assign(new Error(`HTTP ${r.status} for ${url.split("/").pop()}`), { status: r.status });
+          if (!r.ok) throw Object.assign(new Error(`HTTP ${r.status} for ${url.split("/").pop()}`), { status: r.status, retryAfter: +r.headers.get("retry-after") || 0 });
           const type = r.headers.get("content-type") || "application/octet-stream";
           if (store.putResponse && !storeAsJson && r.body) {
             // Cache Storage: stream straight to disk, nothing held in memory.
@@ -1440,7 +1459,10 @@ async function downloadModel(q, outerSignal) {
           if (counted) onBytes?.(-counted); // this attempt's bytes start over
           const fatal = e?.name === "AbortError" || signal.aborted || (e?.status && e.status !== 429 && e.status < 500) || /quota/i.test(e?.name + e?.message);
           if (fatal || attempt >= 4) throw e;
-          await sleepFor(800 * 2 ** attempt, signal); // 0.8, 1.6, 3.2, 6.4 s
+          // The server may say how long to wait (429 "too many requests"); otherwise 0.8, 1.6, 3.2, 6.4 s.
+          const wait = e?.retryAfter ? Math.min(e.retryAfter, 60) * 1000 : 800 * 2 ** attempt;
+          if (e?.status === 429) setStatus(`Hugging Face asked to slow down; continuing in ${Math.round(wait / 1000)} s…`);
+          await sleepFor(wait, signal);
         }
       }
     }
@@ -1474,53 +1496,15 @@ async function downloadModel(q, outerSignal) {
     for (const r of shards) { const u = new URL(r.dataPath, base).href; if (cached.has(u)) q.done += r.nbytes || 0; else todo.push({ u, n: r.nbytes || 0 }); }
     q.samples = []; dlSample(q);
     renderDl();
-    // The weights come as ~32 MB files, and each connection is speed-limited on Hugging Face's side. Whole
-    // files per lane leave lanes idle near the end (fewer files than lanes), so it slows down as it nears
-    // 100%. Instead, big files are fetched as 8 MB pieces (HTTP range requests) and put back together,
-    // so all lanes stay busy until the last piece. If the server doesn't do ranges, whole files it is.
+    // Whole files, 6 at a time, biggest first; each lane takes the next file when free. (Splitting files
+    // into range requests was tried and measured: every piece pays Hugging Face's redirect and ~0.4 s
+    // before its first byte, which more than halved real download speed.)
     todo.sort((a, b) => b.n - a.n);
     const tick = (n) => { q.done += n; dlSample(q); renderDl(true); q.onProgress?.(); };
-    const rangesWork = todo.some((t) => t.n > DL_PIECE * 1.5) && await realFetch(todo[0].u, { signal, headers: { Range: "bytes=0-0" } })
-      .then((r) => { r.body?.cancel().catch(() => {}); return r.status === 206; }).catch(() => false);
-    const jobs = [];
-    for (const f of todo) {
-      if (rangesWork && f.n > DL_PIECE * 1.5) {
-        f.parts = []; f.left = 0;
-        for (let a = 0, i = 0; a < f.n; a += DL_PIECE, i++) { jobs.push({ f, i, a, b: Math.min(f.n, a + DL_PIECE) - 1 }); f.left++; }
-      } else jobs.push({ f, whole: true });
-    }
-    const runJob = async (j) => {
-      if (j.f.done) return;
-      for (let attempt = 0; ; attempt++) {
-        let counted = 0; const count = (n) => { counted += n; tick(n); };
-        try {
-          if (j.whole) { await grab(modelC, j.f.u, tick); j.f.done = true; return; } // grab retries by itself
-          const r = await realFetch(j.f.u, { signal, headers: { Range: `bytes=${j.a}-${j.b}` } });
-          if (!r.ok) throw Object.assign(new Error(`HTTP ${r.status} for ${j.f.u.split("/").pop()}`), { status: r.status });
-          if (r.status !== 206) { // this one came back whole after all: keep it, the file's other pieces are skipped
-            if (j.f.done) { r.body?.cancel().catch(() => {}); return; }
-            const buf = await readAll(r, count);
-            if (!j.f.done) { j.f.done = true; await modelC.put(j.f.u, buf); }
-            return;
-          }
-          const buf = await readAll(r, count);
-          if (buf.byteLength !== j.b - j.a + 1) throw new Error(`incomplete piece of ${j.f.u.split("/").pop()}`);
-          if (j.f.done) return;
-          j.f.parts[j.i] = buf;
-          if (--j.f.left === 0) { j.f.done = true; const parts = j.f.parts; j.f.parts = null; await modelC.put(j.f.u, new Blob(parts)); }
-          return;
-        } catch (e) {
-          if (counted) tick(-counted);
-          const fatal = e?.name === "AbortError" || signal.aborted || (e?.status && e.status !== 429 && e.status < 500) || /quota/i.test(e?.name + e?.message);
-          if (fatal || attempt >= 4) throw e;
-          await sleepFor(800 * 2 ** attempt, signal);
-        }
-      }
-    };
     let next = 0;
-    const lane = async () => { while (next < jobs.length) await runJob(jobs[next++]); };
+    const lane = async () => { while (next < todo.length) await grab(modelC, todo[next++].u, tick); };
     const lib = rec.model_lib && !/localhost|local-model\.invalid/.test(rec.model_lib) ? grab(wasmC, rec.model_lib) : null;
-    await Promise.all([...Array.from({ length: Math.min(DL_PARALLEL, jobs.length) }, lane), lib]);
+    await Promise.all([...Array.from({ length: Math.min(DL_PARALLEL, todo.length) }, lane), lib]);
     q.done = q.total;
   } catch (e) {
     ctl.abort();
@@ -1687,6 +1671,7 @@ async function checkGPU() {
   } else {
     setStatus("WebGPU ready. Choose a model and press Load model. (✓ = already downloaded)");
   }
+  await moveOldModels();
   markCached().then(() => {
     try { for (const id of JSON.parse(localStorage.getItem(DLQ_KEY) || "[]")) if (models.some((m) => m.model_id === id)) queueDownload(id); } catch {}
   });
