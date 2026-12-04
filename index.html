@@ -695,7 +695,7 @@ import("https://cdn.jsdelivr.net/npm/dompurify@3.4.18/dist/purify.es.mjs").then(
 import("https://cdn.jsdelivr.net/npm/@highlightjs/cdn-assets@11.12.0/es/highlight.min.js").then((m) => { md.hljs = m.default; }).catch((e) => console.warn("Syntax highlighting unavailable", e));
 const LIB_URL = "https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.89/+esm";
 // Version of this page (bump on every change), and of the WebLLM library it runs models with.
-const APP_VERSION = "1.2.0";
+const APP_VERSION = "1.2.1";
 const WEBLLM_VERSION = LIB_URL.match(/@(\d+\.\d+\.\d+)/)[1];
 import * as webllm from "https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.89/+esm";
 
@@ -1372,6 +1372,7 @@ async function cacheStore(name) {
     putResponse: (url, res) => c.put(url, res),
   };
 }
+const DL_PIECE = 8 * 1024 * 1024; // size of one range request for big files
 const DL_PARALLEL = 6; // files fetched at once; HF serves over HTTP/2, so more lanes keep the line busy
 const sleepFor = (ms, signal) => new Promise((res, rej) => {
   const t = setTimeout(res, ms);
@@ -1394,9 +1395,16 @@ async function readAll(r, count) {
   const out = new Uint8Array(n); let at = 0; for (const c of chunks) { out.set(c, at); at += c.length; }
   return out.buffer;
 }
+// Speed over the last ~8 s (not since the start), so it shows what's happening now and the time left is honest.
+function dlSample(q) {
+  const now = performance.now(); (q.samples ||= []).push([now, q.done]);
+  while (q.samples.length > 2 && now - q.samples[0][0] > 8000) q.samples.shift();
+}
 const dlRate = (q) => {
-  const secs = (performance.now() - (q.t0 || performance.now())) / 1000, got = q.done - (q.startDone || 0);
-  if (secs < 2 || got <= 0) return "";
+  const s = q.samples || [];
+  if (s.length < 2) return "";
+  const [t0, d0] = s[0], [t1, d1] = s.at(-1), secs = (t1 - t0) / 1000, got = d1 - d0;
+  if (secs < 1.5 || got <= 0) return "";
   const rate = got / secs, left = (q.total - q.done) / rate;
   return ` · ${gb(rate)}/s · ${left > 90 ? Math.round(left / 60) + " min" : Math.max(1, Math.round(left)) + " s"} left`;
 };
@@ -1464,14 +1472,55 @@ async function downloadModel(q, outerSignal) {
     const cached = new Set(await modelC.keys());
     const todo = [];
     for (const r of shards) { const u = new URL(r.dataPath, base).href; if (cached.has(u)) q.done += r.nbytes || 0; else todo.push({ u, n: r.nbytes || 0 }); }
-    q.startDone = q.done; q.t0 = performance.now();
+    q.samples = []; dlSample(q);
     renderDl();
-    // Biggest first, so no lane is left with one huge file at the end; each lane takes the next file when free.
+    // The weights come as ~32 MB files, and each connection is speed-limited on Hugging Face's side. Whole
+    // files per lane leave lanes idle near the end (fewer files than lanes), so it slows down as it nears
+    // 100%. Instead, big files are fetched as 8 MB pieces (HTTP range requests) and put back together,
+    // so all lanes stay busy until the last piece. If the server doesn't do ranges, whole files it is.
     todo.sort((a, b) => b.n - a.n);
+    const tick = (n) => { q.done += n; dlSample(q); renderDl(true); q.onProgress?.(); };
+    const rangesWork = todo.some((t) => t.n > DL_PIECE * 1.5) && await realFetch(todo[0].u, { signal, headers: { Range: "bytes=0-0" } })
+      .then((r) => { r.body?.cancel().catch(() => {}); return r.status === 206; }).catch(() => false);
+    const jobs = [];
+    for (const f of todo) {
+      if (rangesWork && f.n > DL_PIECE * 1.5) {
+        f.parts = []; f.left = 0;
+        for (let a = 0, i = 0; a < f.n; a += DL_PIECE, i++) { jobs.push({ f, i, a, b: Math.min(f.n, a + DL_PIECE) - 1 }); f.left++; }
+      } else jobs.push({ f, whole: true });
+    }
+    const runJob = async (j) => {
+      if (j.f.done) return;
+      for (let attempt = 0; ; attempt++) {
+        let counted = 0; const count = (n) => { counted += n; tick(n); };
+        try {
+          if (j.whole) { await grab(modelC, j.f.u, tick); j.f.done = true; return; } // grab retries by itself
+          const r = await realFetch(j.f.u, { signal, headers: { Range: `bytes=${j.a}-${j.b}` } });
+          if (!r.ok) throw Object.assign(new Error(`HTTP ${r.status} for ${j.f.u.split("/").pop()}`), { status: r.status });
+          if (r.status !== 206) { // this one came back whole after all: keep it, the file's other pieces are skipped
+            if (j.f.done) { r.body?.cancel().catch(() => {}); return; }
+            const buf = await readAll(r, count);
+            if (!j.f.done) { j.f.done = true; await modelC.put(j.f.u, buf); }
+            return;
+          }
+          const buf = await readAll(r, count);
+          if (buf.byteLength !== j.b - j.a + 1) throw new Error(`incomplete piece of ${j.f.u.split("/").pop()}`);
+          if (j.f.done) return;
+          j.f.parts[j.i] = buf;
+          if (--j.f.left === 0) { j.f.done = true; const parts = j.f.parts; j.f.parts = null; await modelC.put(j.f.u, new Blob(parts)); }
+          return;
+        } catch (e) {
+          if (counted) tick(-counted);
+          const fatal = e?.name === "AbortError" || signal.aborted || (e?.status && e.status !== 429 && e.status < 500) || /quota/i.test(e?.name + e?.message);
+          if (fatal || attempt >= 4) throw e;
+          await sleepFor(800 * 2 ** attempt, signal);
+        }
+      }
+    };
     let next = 0;
-    const lane = async () => { while (next < todo.length) { const { u } = todo[next++]; await grab(modelC, u, (n) => { q.done += n; renderDl(true); q.onProgress?.(); }); } };
+    const lane = async () => { while (next < jobs.length) await runJob(jobs[next++]); };
     const lib = rec.model_lib && !/localhost|local-model\.invalid/.test(rec.model_lib) ? grab(wasmC, rec.model_lib) : null;
-    await Promise.all([...Array.from({ length: Math.min(DL_PARALLEL, todo.length) }, lane), lib]);
+    await Promise.all([...Array.from({ length: Math.min(DL_PARALLEL, jobs.length) }, lane), lib]);
     q.done = q.total;
   } catch (e) {
     ctl.abort();

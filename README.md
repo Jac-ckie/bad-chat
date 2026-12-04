@@ -149,6 +149,10 @@ remembers the last version you packaged and suggests the next one (1.0.0 → 1.0
 
 ### Changes
 
+- **1.2.1**: downloads no longer slow down near the end: the ~32 MB weight files are fetched as 8 MB
+  pieces (HTTP range requests) so all 6 connections stay busy until the last piece (whole files if a
+  server doesn't support ranges). The speed and time left now reflect the last few seconds, not the
+  average since the start.
 - **1.2.0**: faster, sturdier downloads: 6 files at a time (largest first) instead of 3, written
   straight to storage, with automatic retries when a connection drops; speed and time left are shown;
   **Use** on a model that isn't downloaded goes through the same downloader. Review fixes: Clear storage
