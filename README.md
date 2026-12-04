@@ -25,13 +25,15 @@ and open http://localhost:8000. Use a recent Chrome or Edge on desktop, or Safar
 - **The model list is fixed** by the WebLLM version this page uses (0.2.89). New models appear when
   the page is updated to a newer WebLLM, not automatically, because new model libraries are built for
   the newer runtime.
-- **Your own model**: under Model, choose *Use your own model…* and give either a web address (a
-  Hugging Face repo or any folder of MLC files that allows browser access) or a **folder on your
-  computer**. A folder is copied into the browser's model storage, never uploaded. The model must be in
-  MLC format (converted with `mlc_llm convert_weight` + `gen_config`). It also needs a model library:
-  a fine-tune can use the library of the built-in model it came from (same family, size and
-  quantization, which the page tries to guess), or you can supply your own `.wasm`. Removing a model
-  also deletes its stored files.
+- **Your own model**: in the model library, use **Import folder…** with a folder of MLC files on your
+  computer, or paste a web address (a Hugging Face repo, or any folder of MLC files that allows browser
+  access) into the library's search box and choose *Add as your own model*. A folder is copied into the
+  browser's model storage, never uploaded, and works whether the page is served or opened as a file.
+  The model must be in MLC format (converted with `mlc_llm convert_weight` + `gen_config`). It also
+  needs a model library: a fine-tune can use the library of the built-in model it came from (same
+  family, size and quantization, which the page tries to guess), or you can supply your own `.wasm`
+  (a `.wasm` inside the folder is used automatically). Your models appear under *Your models* in the
+  library; **Remove** takes one out and deletes its stored files.
 
 ## Layout
 
@@ -147,6 +149,9 @@ remembers the last version you packaged and suggests the next one (1.0.0 → 1.0
 
 ### Changes
 
+- **1.1.0**: "Use your own model" moved into the model library: **Import folder…** takes any MLC
+  model folder as well as saved models, a web address can be pasted into the search box, and your
+  models have **Remove** on their row. Adding a folder now also works when the page is opened as a file.
 - **1.0.0**: first numbered version. Chat, group chat with voting, tools (including questions to
   you), files pane with previews, web-app packaging, model library with background downloads,
   Clear storage, Save to device / import, and notices when the browser reloads the page.

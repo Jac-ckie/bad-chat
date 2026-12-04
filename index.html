@@ -80,7 +80,6 @@
   .side-foot { margin-top: auto; padding: 14px 20px; font-size: 12px; color: var(--muted); }
 
   /* your own model */
-  #ownBtn { align-self: flex-start; font-size: 13px; }
   .model-links { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
   .model-links .link { font-size: 13px; }
   #clearStoreSide { color: var(--muted); }
@@ -92,17 +91,19 @@
   .lib-store button { font-size: 13px; padding: 5px 12px; }
   #clearStore { color: var(--danger); }
   #clearStore:hover { border-color: var(--danger); background: color-mix(in srgb, var(--danger) 8%, transparent); }
-  #own { display: flex; flex-direction: column; gap: 8px; padding-top: 4px; }
+  #own { display: flex; flex-direction: column; gap: 8px; padding: 12px 20px 14px; border-top: 1px solid var(--rule); background: var(--surface); max-height: 46%; overflow-y: auto; flex: none; }
+  .own-head { display: flex; align-items: center; justify-content: space-between; }
+  .own-head h3 { margin: 0; font: 650 14px var(--sans); }
+  .own-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; }
+  @media (max-width: 600px) { .own-grid { grid-template-columns: 1fr; } #own { max-height: none; } }
+  #own .row { align-items: center; }
+  .ladd { display: flex; align-items: center; gap: 12px; justify-content: space-between; margin: 10px 0 4px; padding: 12px 14px; border: 1px dashed var(--rule-2); border-radius: 8px; font-size: 13.5px; }
+  .ladd span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #own[hidden] { display: none; }
   #own code { font: 12px var(--mono); }
   #own input[type=file] { font-size: 12.5px; }
   #ownNote { font-size: 12.5px; }
   #ownNote.err { color: var(--danger); }
-  #ownList { list-style: none; margin: 0; padding: 0; }
-  #ownList li { display: flex; gap: 6px; align-items: center; justify-content: space-between; border-top: 1px solid var(--rule); padding: 6px 0; font-size: 13px; }
-  #ownList li span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #ownList button { border: 0; padding: 2px 4px; font: 12px var(--mono); color: var(--muted); }
-  #ownList button:hover { color: var(--danger); }
 
   /* history */
   #historyList { list-style: none; margin: 0; padding: 0; }
@@ -484,35 +485,7 @@
       <button id="clear" title="Clear the conversation">New chat</button>
     </div>
     <div id="bar" hidden><div></div></div>
-    <div class="model-links"><button class="link" id="ownBtn" aria-expanded="false" aria-controls="own">Use your own model…</button><button class="link" id="clearStoreSide" title="Remove every downloaded model from this browser">Clear storage…</button></div>
-    <section id="own" hidden>
-      <p class="sub">Models must be in WebLLM's MLC format (converted with <code>mlc_llm</code>). A fine-tune of a supported model can reuse that model's library.</p>
-      <div class="seg" role="group" aria-label="Where the model is">
-        <button id="srcUrl" aria-pressed="true">Web address</button>
-        <button id="srcFolder" aria-pressed="false">Folder on this computer</button>
-      </div>
-      <label class="field" id="urlField"><span class="label">Model address</span>
-        <input type="text" id="ownUrl" placeholder="https://huggingface.co/you/My-Model-q4f16_1-MLC" spellcheck="false">
-      </label>
-      <label class="field" id="folderField" hidden><span class="label">Model folder</span>
-        <input type="file" id="ownFolder" webkitdirectory multiple>
-      </label>
-      <label class="field"><span class="label">Name</span>
-        <input type="text" id="ownName" maxlength="60" placeholder="Shown in the model list">
-      </label>
-      <label class="field"><span class="label">Model library</span>
-        <select id="ownLib"></select>
-      </label>
-      <label class="field" id="libUrlField" hidden><span class="label">Library address (.wasm)</span>
-        <input type="text" id="ownLibUrl" placeholder="https://…/My-Model-webgpu.wasm" spellcheck="false">
-      </label>
-      <label class="field" id="libFileField" hidden><span class="label">Library file (.wasm)</span>
-        <input type="file" id="ownLibFile" accept=".wasm">
-      </label>
-      <div class="row"><button id="ownAdd" class="primary">Add model</button><button id="ownCancel" class="link">Cancel</button></div>
-      <span class="sub" id="ownNote"></span>
-      <ul id="ownList"></ul>
-    </section>
+    <div class="model-links"><button class="link" id="clearStoreSide" title="Remove every downloaded model from this browser">Clear storage…</button></div>
   </div>
 
   <div class="drawer">
@@ -592,7 +565,7 @@
     <button id="libClose">Close</button>
   </div>
   <div class="lib-tools">
-    <input type="search" id="libSearch" placeholder="Search by name" aria-label="Search models">
+    <input type="search" id="libSearch" placeholder="Search by name, or paste a model's web address" aria-label="Search models, or paste a model address">
     <label class="lib-group"><span class="label">Group by</span>
       <select id="libGroup"><option value="family">Family</option><option value="size">Size</option><option value="type">Type</option><option value="think">Thinking</option></select>
     </label>
@@ -600,8 +573,30 @@
   <div id="libFilters"></div>
   <div id="libQueue" hidden></div>
   <div id="libList"></div>
+  <section id="own" class="lib-own" hidden aria-labelledby="ownTitle">
+    <div class="own-head"><h3 id="ownTitle">Add your own model</h3><button id="ownCancel" class="link">Cancel</button></div>
+    <p class="sub" id="ownWhat"></p>
+    <label class="field" id="urlField"><span class="label">Model address</span>
+      <input type="text" id="ownUrl" placeholder="https://huggingface.co/you/My-Model-q4f16_1-MLC" spellcheck="false">
+    </label>
+    <div class="own-grid">
+      <label class="field"><span class="label">Name</span>
+        <input type="text" id="ownName" maxlength="60" placeholder="Shown in the model list">
+      </label>
+      <label class="field"><span class="label">Model library</span>
+        <select id="ownLib"></select>
+      </label>
+    </div>
+    <label class="field" id="libUrlField" hidden><span class="label">Library address (.wasm)</span>
+      <input type="text" id="ownLibUrl" placeholder="https://…/My-Model-webgpu.wasm" spellcheck="false">
+    </label>
+    <label class="field" id="libFileField" hidden><span class="label">Library file (.wasm)</span>
+      <input type="file" id="ownLibFile" accept=".wasm">
+    </label>
+    <div class="row"><button id="ownAdd" class="primary">Add model</button><span class="sub" id="ownNote"></span></div>
+  </section>
   <div class="lib-store"><span id="libStore">Checking storage…</span>
-    <span class="lib-imp"><button id="impDirBtn" class="link" title="Bring back a model saved with Save to device (a folder)">Import folder…</button><button id="impZipBtn" class="link" title="Bring back a model saved with Save to device (a .zip)">Import .zip…</button></span>
+    <span class="lib-imp"><button id="impDirBtn" class="link" title="A model saved with Save to device, or any MLC-format model folder">Import folder…</button><button id="impZipBtn" class="link" title="Bring back a model saved with Save to device (a .zip)">Import .zip…</button></span>
     <button id="clearStore" class="danger">Clear storage</button>
     <input type="file" id="impDir" webkitdirectory multiple hidden><input type="file" id="impZip" accept=".zip,application/zip" hidden></div>
   <p class="lib-foot"><b>Download</b> saves a model for later. <b>Use</b> downloads it if needed and loads it onto your GPU now. Either way it stays saved in this browser (across restarts) until you delete it here or clear the site's data. Model files come from Hugging Face (huggingface.co/mlc-ai) and their GPU code from GitHub, and stay stored in this browser. Sizes are the graphics memory each model needs. Downloads run one after another in the background, and keep going while you chat.</p>
@@ -700,7 +695,7 @@ import("https://cdn.jsdelivr.net/npm/dompurify@3.4.18/dist/purify.es.mjs").then(
 import("https://cdn.jsdelivr.net/npm/@highlightjs/cdn-assets@11.12.0/es/highlight.min.js").then((m) => { md.hljs = m.default; }).catch((e) => console.warn("Syntax highlighting unavailable", e));
 const LIB_URL = "https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.89/+esm";
 // Version of this page (bump on every change), and of the WebLLM library it runs models with.
-const APP_VERSION = "1.0.0";
+const APP_VERSION = "1.1.0";
 const WEBLLM_VERSION = LIB_URL.match(/@(\d+\.\d+\.\d+)/)[1];
 import * as webllm from "https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.89/+esm";
 
@@ -726,7 +721,7 @@ const statusEl = $("status"), bar = $("bar").firstElementChild;
 
 // Opened by double-clicking (file://): the browser's Cache Storage isn't available there, so keep
 // downloaded models in IndexedDB instead.
-// Models you added yourself (see "Use your own model"), stored in this browser.
+// Models you added yourself (Import folder… or a web address in the library), stored in this browser.
 const CUSTOM_KEY = "local-llm-custom-models";
 let customModels = [];
 try { customModels = JSON.parse(localStorage.getItem(CUSTOM_KEY) || "[]").filter((c) => c?.record?.model_id); } catch {}
@@ -982,7 +977,16 @@ function renderList() {
   const groups = new Map();
   for (const vars of rows.values()) { const g = groupKey(vars[0]); if (!groups.has(g)) groups.set(g, []); groups.get(g).push(vars); }
   const order = libState.group === "size" ? SIZE_BUCKETS.map((b) => b[1]) : libState.group === "type" ? Object.values(TYPES) : [...groups.keys()].sort((a, b) => (a === "Your models" ? -1 : b === "Your models" ? 1 : a.localeCompare(b)));
-  if (!shown.length) { list.innerHTML = `<p class="lempty">No models match these filters.</p>`; return; }
+  const typed = $("libSearch").value.trim();
+  if (/^https?:\/\/\S+$/i.test(typed)) {
+    const row = document.createElement("div"); row.className = "ladd";
+    const t = document.createElement("span"); t.textContent = typed; t.title = typed;
+    const go = document.createElement("button"); go.className = "primary"; go.textContent = "Add as your own model";
+    go.onclick = () => openOwnForm("url", typed);
+    row.append(t, go); list.appendChild(row);
+    return;
+  }
+  if (!shown.length) { list.innerHTML = `<p class="lempty">No models match these filters. To add a model that isn't listed, paste its web address here, or use Import folder…</p>`; return; }
   for (const g of order) {
     const vars = groups.get(g); if (!vars) continue;
     vars.sort((a, b) => Math.min(...a.map((x) => x.vram)) - Math.min(...b.map((x) => x.vram)));
@@ -1015,10 +1019,12 @@ function libRow(vars) {
   const b = (text, fn, cls = "") => { const x = document.createElement("button"); x.textContent = text; if (cls) x.className = cls; x.onclick = fn; acts.appendChild(x); return x; };
   const st = (t) => { const x = document.createElement("span"); x.className = "st"; x.textContent = t; acts.appendChild(x); };
   const blocked = cur.needsF16 && !hasF16;
+  const mine = isCustom(cur.id);
+  const remove = () => { b(mine ? "Remove" : "Delete", () => (mine ? removeCustom(cur.id) : deleteDownloaded(cur.id)), "link").title = mine ? "Remove this model from your models, with its stored files" : "Delete this model's files from this browser"; };
   if (blocked) st("needs 16-bit shaders, not supported by this GPU");
   else if (q) { st(q.state === "active" ? `${Math.round((q.done / (q.total || 1)) * 100)}%` : q.state === "error" ? "failed" : "queued"); b(q.state === "error" ? "Retry" : "Cancel", () => q.state === "error" ? retryDownload(cur.id) : cancelDownload(cur.id)); }
-  else if (have) { st(loadedModels.includes(cur.id) ? "✓ saved · loaded now" : "✓ saved in this browser"); b("Save to device", () => exportModel(cur.id), "link").title = "Copy this model's files out of the browser, to keep as a backup or move to another computer"; b("Delete", () => deleteDownloaded(cur.id), "link"); }
-  else b("Download", () => queueDownload(cur.id));
+  else if (have) { st(loadedModels.includes(cur.id) ? "✓ saved · loaded now" : "✓ saved in this browser"); b("Save to device", () => exportModel(cur.id), "link").title = "Copy this model's files out of the browser, to keep as a backup or move to another computer"; remove(); }
+  else { b("Download", () => queueDownload(cur.id)); if (mine) remove(); }
   if (!blocked && (!member || have)) b(member ? `Give to ${member.name}` : loadedModels.includes(cur.id) ? "In use" : cur.id === modelSel.value ? "Load" : "Use", () => useModel(cur.id), "primary").disabled = !member && cur.id === modelSel.value && loadedModels.includes(cur.id);
   const varsEl = document.createElement("div"); varsEl.className = "vars";
   if (vars.length > 1) for (const v of vars) {
@@ -1150,7 +1156,7 @@ async function exportModel(id) {
 // files: Map(path -> Blob), paths relative to the model folder
 async function importModelFiles(files) {
   const infoBlob = files.get(EXPORT_INFO);
-  if (!infoBlob) throw new Error(`this isn't a model saved with Save to device (no ${EXPORT_INFO}). For other MLC model folders, use "Use your own model…" in the sidebar.`);
+  if (!infoBlob) throw new Error(`this isn't a model saved with Save to device (no ${EXPORT_INFO}). Choose a plain MLC model folder with Import folder… instead.`);
   const info = JSON.parse(await infoBlob.text());
   if (info.format !== "local-llm-model" || !info.record?.model_id) throw new Error(`${EXPORT_INFO} isn't readable`);
   const total = info.files.reduce((n, f) => n + (f.size || 0), 0); let done = 0;
@@ -1171,7 +1177,6 @@ async function importModelFiles(files) {
     try { localStorage.setItem(CUSTOM_KEY, JSON.stringify(customModels)); } catch {}
     APP_CONFIG.model_list = [...customModels.map((c) => c.record), ...webllm.prebuiltAppConfig.model_list];
     buildModelOptions(modelSel.value);
-    try { renderOwnList(); } catch {}
   }
   await markCached();
   const note = info.webllm && info.webllm !== WEBLLM_VERSION ? ` (saved with WebLLM ${info.webllm}; this page uses ${WEBLLM_VERSION}, so if it fails to load, download it again)` : "";
@@ -1190,6 +1195,10 @@ $("impZipBtn").addEventListener("click", () => $("impZip").click());
 $("impDir").addEventListener("change", (e) => {
   const list = [...e.target.files]; e.target.value = "";
   if (!list.length) return;
+  if (!list.some((f) => f.name === EXPORT_INFO)) {
+    if (list.some((f) => f.name === "mlc-chat-config.json")) return openOwnForm("folder", list);
+    return setStatus(`That folder isn't a model: it has neither ${EXPORT_INFO} (from Save to device) nor mlc-chat-config.json (an MLC-format model).`, true);
+  }
   runImport(async () => {
     // The chosen folder may be the model folder itself or the folder that holds it.
     const info = list.find((f) => f.name === EXPORT_INFO);
@@ -1308,6 +1317,7 @@ function idbStore(name) {
     keys: async () => (await req("readonly", (st) => st.getAllKeys())).map(String),
     put: async (url, blob, json) => { const data = json ? JSON.parse(await blob.text()) : await blob.arrayBuffer(); await req("readwrite", (st) => st.put({ url, data })); },
     json: async (url) => { const r = await req("readonly", (st) => st.get(url)); const d = r?.data; return d instanceof ArrayBuffer ? JSON.parse(new TextDecoder().decode(d)) : d; },
+    del: (url) => req("readwrite", (st) => st.delete(url)),
     blob: async (url) => { const d = (await req("readonly", (st) => st.get(url)))?.data; return d == null ? null : new Blob([d instanceof ArrayBuffer || ArrayBuffer.isView(d) ? d : JSON.stringify(d)]); },
   };
 }
@@ -1319,6 +1329,7 @@ async function cacheStore(name) {
     put: (url, blob, json) => c.put(url, new Response(blob, { headers: { "Content-Type": json ? "application/json" : blob.type || "application/octet-stream" } })),
     json: async (url) => (await c.match(url)).json(),
     blob: async (url) => (await c.match(url))?.blob() ?? null,
+    del: (url) => c.delete(url),
   };
 }
 async function downloadModel(q, signal) {
@@ -3161,27 +3172,27 @@ updatePersonaUI();
 // Files picked from a folder are copied into the browser's model cache under made-up addresses on
 // this host, so WebLLM finds them there and never tries to download them.
 const LOCAL_HOST = "https://local-model.invalid/";
-const ownBtn = $("ownBtn"), ownPanel = $("own"), ownLib = $("ownLib"), ownNote = $("ownNote");
-let ownSource = "url";
+const ownPanel = $("own"), ownLib = $("ownLib"), ownNote = $("ownNote");
+let ownSource = "url", ownFiles = [];
 const setOwnNote = (t, err = false) => { ownNote.textContent = t; ownNote.classList.toggle("err", err); };
-ownBtn.addEventListener("click", () => {
-  ownPanel.hidden = !ownPanel.hidden;
-  ownBtn.setAttribute("aria-expanded", String(!ownPanel.hidden));
-  if (!ownPanel.hidden) { fillLibChoices(); renderOwnList(); }
-});
-$("ownCancel").addEventListener("click", () => { ownPanel.hidden = true; ownBtn.setAttribute("aria-expanded", "false"); });
-for (const [id, src] of [["srcUrl", "url"], ["srcFolder", "folder"]]) {
-  $(id).addEventListener("click", () => {
-    ownSource = src;
-    $("srcUrl").setAttribute("aria-pressed", String(src === "url"));
-    $("srcFolder").setAttribute("aria-pressed", String(src === "folder"));
-    $("urlField").hidden = src !== "url";
-    $("folderField").hidden = src !== "folder";
-    fillLibChoices();
-    if (src === "folder" && location.protocol === "file:") setOwnNote("To add a folder, open this page from a local server (e.g. python3 -m http.server) instead of as a file.", true);
-    else setOwnNote("");
-  });
+// Opened by Import folder… (a plain MLC model folder) or by typing a web address into the search box.
+function openOwnForm(src, data) {
+  ownSource = src;
+  ownFiles = src === "folder" ? data : [];
+  $("urlField").hidden = src !== "url";
+  if (src === "url") $("ownUrl").value = data || "";
+  const folderName = src === "folder" ? (data[0]?.webkitRelativePath || "").split("/")[0] : "";
+  $("ownWhat").textContent = src === "folder"
+    ? `"${folderName || "This folder"}" is an MLC-format model (${data.length} files, ${gb(data.reduce((n, f) => n + f.size, 0))}). Its files are copied into this browser's storage, never uploaded. It also needs a model library (its compiled GPU code): a fine-tune can use the library of the built-in model it came from.`
+    : "A Hugging Face repo, or any folder of MLC-format files that allows browser access. A fine-tune can use the library of the built-in model it came from.";
+  $("ownName").value = (src === "folder" ? folderName : String(data || "").replace(/\/+$/, "").split("/").pop()) || "";
+  setOwnNote("");
+  fillLibChoices();
+  ownPanel.hidden = false;
+  ownPanel.scrollIntoView({ block: "nearest" });
+  (src === "url" && !data ? $("ownUrl") : $("ownName")).focus();
 }
+$("ownCancel").addEventListener("click", () => { ownPanel.hidden = true; ownFiles = []; });
 // The model library is the compiled GPU program for a model architecture. Offer the built-in ones.
 const builtinLibs = () => {
   const seen = new Map();
@@ -3194,7 +3205,7 @@ function fillLibChoices() {
   const opt = (v, t) => { const o = document.createElement("option"); o.value = v; o.textContent = t; ownLib.appendChild(o); };
   opt("auto", "Guess from the model (recommended)");
   opt("url", "From a web address…");
-  if (location.protocol !== "file:") opt("file", "From a .wasm file on this computer…");
+  opt("file", "From a .wasm file on this computer…");
   for (const { lib, id } of builtinLibs()) opt("lib:" + lib, "Same as " + id.replace(/-MLC$/, ""));
   ownLib.value = [...ownLib.options].some((o) => o.value === cur) ? cur : "auto";
   ownLib.dispatchEvent(new Event("change"));
@@ -3244,7 +3255,7 @@ async function addOwnModel() {
       cfg = await r.json();
       source = "url";
     } else {
-      files = [...$("ownFolder").files];
+      files = ownFiles;
       if (!files.length) throw new Error("Choose the folder that contains mlc-chat-config.json.");
       const byName = new Map(files.map((f) => [f.name, f]));
       if (!byName.has("mlc-chat-config.json")) throw new Error("That folder has no mlc-chat-config.json, so it isn't an MLC-format model.");
@@ -3277,13 +3288,14 @@ async function addOwnModel() {
     if (source === "folder") {
       // Copy the files into the browser's model cache.
       base = LOCAL_HOST + encodeURIComponent(id) + "/resolve/main/";
-      const cfgCache = await caches.open("webllm/config"), modelCache = await caches.open("webllm/model");
+      const cfgCache = await openStore("webllm/config"), modelCache = await openStore("webllm/model");
       let done = 0;
       const total = files.reduce((n, f) => n + f.size, 0);
       for (const f of files) {
         if (f.name.endsWith(".wasm")) continue;
         setOwnNote(`Copying into browser storage: ${f.name} (${Math.round((done / total) * 100)}%)`);
-        const put = (cache, n) => cache.put(new Request(base + n), new Response(f, { headers: { "Content-Type": f.name.endsWith(".json") ? "application/json" : "application/octet-stream", "Content-Length": String(f.size) } }));
+        // WebLLM keeps the weight index as parsed JSON (IndexedDB); everything else as raw bytes.
+        const put = (store, n) => store.put(base + n, f, store === modelCache && n === "tensor-cache.json");
         if (f.name === "mlc-chat-config.json") await put(cfgCache, f.name);
         await put(modelCache, f.name);
         if (f.name === "ndarray-cache.json" && !files.some((x) => x.name === "tensor-cache.json")) await put(modelCache, "tensor-cache.json");
@@ -3295,7 +3307,7 @@ async function addOwnModel() {
     }
     if (libFile) {
       const libUrl = LOCAL_HOST + encodeURIComponent(id) + "/model-lib.wasm";
-      await (await caches.open("webllm/wasm")).put(new Request(libUrl), new Response(libFile, { headers: { "Content-Type": "application/wasm" } }));
+      await (await openStore("webllm/wasm")).put(libUrl, libFile.slice(0, libFile.size, "application/wasm"));
       lib = libUrl;
     }
     record.model_lib = lib;
@@ -3306,9 +3318,11 @@ async function addOwnModel() {
     APP_CONFIG.model_list = [...customModels.map((c) => c.record), ...webllm.prebuiltAppConfig.model_list];
     buildModelOptions(id);
     renderMembers();
-    renderOwnList();
-    setOwnNote(`Added "${id}". It's selected in the model list: press Load model.`);
-    $("ownUrl").value = $("ownName").value = "";
+    ownPanel.hidden = true; ownFiles = [];
+    $("ownUrl").value = $("ownName").value = $("libSearch").value = ""; libState.q = "";
+    await markCached();
+    if ($("lib").open) renderLib();
+    setStatus(`Added "${id}". It's under Your models in the library: press Use to load it.`);
   } catch (e) {
     setOwnNote(e?.message || String(e), true);
   } finally {
@@ -3316,31 +3330,25 @@ async function addOwnModel() {
   }
 }
 $("ownAdd").addEventListener("click", addOwnModel);
-function renderOwnList() {
-  const ul = $("ownList");
-  ul.innerHTML = "";
-  for (const c of customModels) {
-    const li = document.createElement("li");
-    const t = document.createElement("span"); t.textContent = c.record.model_id; t.title = c.source === "folder" ? "From a folder on this computer" : c.record.model;
-    const rm = document.createElement("button"); rm.textContent = "Remove"; rm.title = "Remove this model and its stored files";
-    rm.onclick = async () => {
-      if (!(await ask(`Remove "${c.record.model_id}" and delete its stored files?`, "Remove", true))) return;
-      try { await webllm.deleteModelAllInfoInCache(c.record.model_id, APP_CONFIG); } catch {}
-      // Also remove files copied in from a folder.
-      const prefix = LOCAL_HOST + encodeURIComponent(c.record.model_id) + "/";
-      for (const name of ["webllm/model", "webllm/config", "webllm/wasm"]) {
-        try { const cache = await caches.open(name); for (const k of await cache.keys()) if (k.url.startsWith(prefix)) await cache.delete(k); } catch {}
-      }
-      customModels = customModels.filter((x) => x !== c);
-      try { localStorage.setItem(CUSTOM_KEY, JSON.stringify(customModels)); } catch {}
-      APP_CONFIG.model_list = [...customModels.map((x) => x.record), ...webllm.prebuiltAppConfig.model_list];
-      buildModelOptions();
-      renderMembers();
-      renderOwnList();
-    };
-    li.append(t, rm);
-    ul.appendChild(li);
+async function removeCustom(id) {
+  const c = customModels.find((x) => x.record.model_id === id); if (!c) return;
+  if (!(await ask(`Remove "${id}" from your models and delete its stored files?`, "Remove", true))) return;
+  try { await webllm.deleteModelAllInfoInCache(id, APP_CONFIG); } catch {}
+  // Also files copied in from a folder.
+  const prefix = LOCAL_HOST + encodeURIComponent(id) + "/";
+  for (const name of ["webllm/model", "webllm/config", "webllm/wasm"]) {
+    try {
+      const st = await openStore(name);
+      for (const k of await st.keys()) if (k.startsWith(prefix)) await st.del(k);
+    } catch {}
   }
+  customModels = customModels.filter((x) => x !== c);
+  try { localStorage.setItem(CUSTOM_KEY, JSON.stringify(customModels)); } catch {}
+  APP_CONFIG.model_list = [...customModels.map((x) => x.record), ...webllm.prebuiltAppConfig.model_list];
+  buildModelOptions();
+  renderMembers();
+  await markCached();
+  setStatus(`Removed "${id}".`);
 }
 
 // ---- Chat history (saved in this browser's localStorage) ----
