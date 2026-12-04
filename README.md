@@ -58,8 +58,8 @@ when you reopen the page. **Use** switches to a model (downloading it if needed)
 can be deleted again. **Save to device** (on a downloaded model's row in the library) copies the model's files out of the browser onto your disk: into a folder you choose in Chrome/Edge, or as one `.zip` in other browsers (up to about 4 GB). The result is a normal MLC model folder plus `local-llm-model.json`, which records where each file belongs. **Import folder…** / **Import .zip…** at the bottom of the library put it back, on this or another computer, without downloading it again (handy as a backup, for offline machines, or after Clear storage). **Clear storage** (under the model button in the sidebar, and at the bottom of the model library, which also shows how much space the site uses) removes every downloaded model at once, whether the page was opened as a file or served; chats and settings are kept. Downloaded (or used) models stay saved in this browser across restarts until you delete them or clear the site's data; note that opening the page as a file and from `localhost` counts as two different sites with separate storage. Models your GPU can't run (16-bit shaders missing) are marked. The model you
 used last loads automatically when you open the page. If loading fails, the page explains why
 (blocked download, out of memory, missing GPU feature, storage full) and offers a fix. Background
-downloads work both when the page is opened as a file (models are kept in the browser's Cache Storage either way) and when it is
-served (`python3 -m http.server`, models are kept in Cache Storage).
+downloads work both when the page is opened as a file and when it is served
+(`python3 -m http.server`); either way models are kept in the browser's Cache Storage.
 
 **Replies**: Markdown is rendered (headings, lists, tables, links), with syntax-highlighted
 code blocks. Each code block has **Copy**. JavaScript blocks have **▶ Run**: plain code runs in
