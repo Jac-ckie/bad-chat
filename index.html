@@ -695,7 +695,7 @@ import("https://cdn.jsdelivr.net/npm/dompurify@3.4.18/dist/purify.es.mjs").then(
 import("https://cdn.jsdelivr.net/npm/@highlightjs/cdn-assets@11.12.0/es/highlight.min.js").then((m) => { md.hljs = m.default; }).catch((e) => console.warn("Syntax highlighting unavailable", e));
 const LIB_URL = "https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.89/+esm";
 // Version of this page (bump on every change), and of the WebLLM library it runs models with.
-const APP_VERSION = "1.1.1";
+const APP_VERSION = "1.2.0";
 const WEBLLM_VERSION = LIB_URL.match(/@(\d+\.\d+\.\d+)/)[1];
 import * as webllm from "https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.89/+esm";
 
@@ -763,7 +763,19 @@ const ALIVE_KEY = "local-llm-alive", DRAFT_KEY = "local-llm-draft";
 let lastLife = null;
 try { lastLife = JSON.parse(sessionStorage.getItem(ALIVE_KEY) || "null"); } catch {}
 const wasDiscarded = !!document.wasDiscarded;
-const lifeState = { phase: "idle", models: [] };
+const lifeState = { phase: "idle", models: [], id: Math.random().toString(36).slice(2) };
+// A duplicated tab copies sessionStorage, marker included, while the original is still running:
+// every page answers "still alive" for its own id, so the copy can tell.
+let lifeChannel = null;
+try { lifeChannel = new BroadcastChannel("local-llm-life"); lifeChannel.onmessage = (e) => { if (e.data?.ask === lifeState.id) lifeChannel.postMessage({ alive: lifeState.id }); }; } catch {}
+function stillAlive(id) {
+  if (!lifeChannel || !id) return Promise.resolve(false);
+  return new Promise((res) => {
+    const on = (e) => { if (e.data?.alive === id) { lifeChannel.removeEventListener("message", on); res(true); } };
+    lifeChannel.addEventListener("message", on); lifeChannel.postMessage({ ask: id });
+    setTimeout(() => { lifeChannel.removeEventListener("message", on); res(false); }, 250);
+  });
+}
 function markLife(phase, models) {
   lifeState.phase = phase; if (models) lifeState.models = models;
   try { sessionStorage.setItem(ALIVE_KEY, JSON.stringify({ ...lifeState, t: Date.now() })); } catch {}
@@ -1046,15 +1058,26 @@ function useModel(id) {
   lib.close();
   if (!groupOn.checked) { try { localStorage.setItem("local-llm-model", id); } catch {} if (!loadedModels.includes(id)) loadBtn.click(); }
 }
+// WebLLM's delete also removes the model's library (.wasm), which another downloaded model may share
+// (your own model set to "Same as …"): keep a copy and put it back.
+async function deleteModelFiles(id) {
+  const lib = APP_CONFIG.model_list.find((m) => m.model_id === id)?.model_lib;
+  const shared = lib && [...downloaded].some((o) => o !== id && APP_CONFIG.model_list.find((m) => m.model_id === o)?.model_lib === lib);
+  let keep = null;
+  if (shared) try { keep = await (await openStore("webllm/wasm")).blob(lib); } catch {}
+  try { await webllm.deleteModelAllInfoInCache(id, APP_CONFIG); } catch (e) { console.warn(e); }
+  if (keep) try { await (await openStore("webllm/wasm")).put(lib, keep); } catch {}
+}
 async function deleteDownloaded(id) {
   if (!(await ask(`Delete the downloaded files of ${pretty(id)} (${variantText(modelMeta(models.find((m) => m.model_id === id)))}) from this browser?`, "Delete", true))) return;
-  try { await webllm.deleteModelAllInfoInCache(id, APP_CONFIG); } catch (e) { console.warn(e); }
+  await deleteModelFiles(id);
   await markCached();
 }
 
 // ---- Clear storage: removes every downloaded model (both storage kinds), keeps chats and settings ----
 const MODEL_STORE = /^(webllm|tvmjs)/;
-let storageBlocked = false; // a clear is still waiting for something to let go of the storage
+let storageBlocked = false;
+let loadDlCtrl = null; // the download Use runs before loading a model // a clear is still waiting for something to let go of the storage
 const BLOCKED_MSG = "Reload the page first: clearing the model storage finishes on reload.";
 async function storageText() {
   const n = downloaded.size;
@@ -1072,7 +1095,7 @@ async function clearStorage() {
   const mine = customModels.length ? " Models you added yourself stay in the list, but their files go too (a folder has to be added again)." : "";
   if (!(await ask(`Remove ${what} from this browser? ${loadedModels.length ? "The loaded model is unloaded. " : ""}Your chats and settings stay.${mine}`, "Clear storage", true))) return;
   setStatus("Clearing model storage…");
-  dlCtrl?.abort(); dlQueue = []; saveQueue(); renderDl();
+  dlCtrl?.abort(); loadDlCtrl?.abort(); dlQueue = []; saveQueue(); renderDl();
   if (engine) {
     try { await engine.unload?.(); } catch {}
     // The model worker keeps the storage open, which would hold up deleting it: stop it (Load starts a new one).
@@ -1123,12 +1146,8 @@ async function exportModel(id) {
   moving = true;
   try {
     const { rec, files } = await modelFiles(id);
-    const blobs = [];
-    for (const f of files) { const b = await f.st.blob(f.url); if (b) blobs.push({ ...f, blob: b }); }
-    const total = blobs.reduce((n, f) => n + f.blob.size, 0);
-    const info = JSON.stringify({ format: "local-llm-model", formatVersion: 1, app: APP_VERSION, webllm: WEBLLM_VERSION, saved: new Date().toISOString(),
-      model_id: id, record: rec, files: blobs.map(({ path, url, scope, json, blob }) => ({ path, url, scope, json: !!json, size: blob.size })) }, null, 2);
-    let done = 0; const tick = (n) => { done += n; setStatus(`Saving ${pretty(id)} to your device… ${Math.round((done / (total || 1)) * 100)}% (${gb(done)} of ${gb(total)})`); };
+    const infoFor = (list) => JSON.stringify({ format: "local-llm-model", formatVersion: 1, app: APP_VERSION, webllm: WEBLLM_VERSION, saved: new Date().toISOString(),
+      model_id: id, record: rec, files: list.map(({ path, url, scope, json, size }) => ({ path, url, scope, json: !!json, size })) }, null, 2);
     if (window.showDirectoryPicker) {
       let dir;
       try { dir = await showDirectoryPicker({ id: "local-llm-models", mode: "readwrite" }); } catch (e) { if (e?.name === "AbortError") return setStatus("Saving cancelled."); throw e; }
@@ -1139,11 +1158,22 @@ async function exportModel(id) {
         const w = await (await d.getFileHandle(parts.at(-1), { create: true })).createWritable();
         await w.write(data); await w.close();
       };
-      for (const f of blobs) { await write(f.path, f.blob); tick(f.blob.size); }
-      await write(EXPORT_INFO, info);
-      setStatus(`Saved ${pretty(id)} (${gb(total)}) to the folder "${dir.name}/${id}". Import it from the model library on any computer.`);
+      // One file at a time: opened as a file the stored data lives in memory once read, so never hold them all.
+      const written = []; let bytes = 0;
+      for (let i = 0; i < files.length; i++) {
+        const f = files[i], b = await f.st.blob(f.url); if (!b) continue;
+        setStatus(`Saving ${pretty(id)} to your device… file ${i + 1} of ${files.length} (${gb(bytes)} so far)`);
+        await write(f.path, b); bytes += b.size; written.push({ ...f, size: b.size });
+      }
+      await write(EXPORT_INFO, infoFor(written));
+      setStatus(`Saved ${pretty(id)} (${gb(bytes)}) to the folder "${dir.name}/${id}". Import it from the model library on any computer.`);
     } else {
       // Browsers without folder access get one .zip (no compression: model weights don't compress anyway).
+      const blobs = [];
+      for (const f of files) { const b = await f.st.blob(f.url); if (b) blobs.push({ ...f, blob: b, size: b.size }); }
+      const total = blobs.reduce((n, f) => n + f.blob.size, 0);
+      let done = 0; const tick = (n) => { done += n; setStatus(`Saving ${pretty(id)} to your device… ${Math.round((done / (total || 1)) * 100)}% (${gb(done)} of ${gb(total)})`); };
+      const info = infoFor(blobs);
       if (total > 3.9 * 1024 ** 3) throw new Error(`this model is ${gb(total)}, too big for a .zip download in this browser. Use Chrome or Edge, which can save it as a folder.`);
       const zip = await makeZip([...blobs.map((f) => ({ name: f.path, data: f.blob, onBytes: tick })), { name: EXPORT_INFO, data: info }]);
       downloadBlob(zip, id + ".zip");
@@ -1274,7 +1304,7 @@ function renderQueue() {
   for (const q of dlQueue) {
     const r = document.createElement("div"); r.className = "qrow" + (q.state === "error" ? " err" : "");
     const n = document.createElement("span"); n.className = "qn";
-    n.textContent = `${pretty(q.id)} · ${modelMeta(models.find((m) => m.model_id === q.id) || { model_id: q.id }).quant}` + (q.state === "error" ? ` — ${q.error}` : q.state === "queued" ? " — waiting" : q.total ? ` — ${gb(q.done)} of ${gb(q.total)}` : " — starting…");
+    n.textContent = `${pretty(q.id)} · ${modelMeta(models.find((m) => m.model_id === q.id) || { model_id: q.id }).quant}` + (q.state === "error" ? ` — ${q.error}` : q.state === "queued" ? " — waiting" : q.total ? ` — ${gb(q.done)} of ${gb(q.total)}${dlRate(q)}` : " — starting…");
     n.title = n.textContent;
     const bar = document.createElement("div"); bar.className = "qbar"; const i = document.createElement("i"); i.style.width = (q.total ? (q.done / q.total) * 100 : 0) + "%"; bar.appendChild(i);
     const x = document.createElement("button"); x.textContent = q.state === "error" ? "Retry" : "Cancel"; x.onclick = () => (q.state === "error" ? retryDownload(q.id) : cancelDownload(q.id));
@@ -1304,18 +1334,27 @@ async function pumpQueue() {
 // Where downloads go: the same storage WebLLM reads from. Served pages use Cache Storage; opened as a
 // file, WebLLM keeps models in IndexedDB (one database per scope, store "urls", records { url, data }),
 // so the downloader writes there in exactly that shape.
+const idbStores = new Map();
 function idbStore(name) {
+  if (!idbStores.has(name)) idbStores.set(name, makeIdbStore(name));
+  return idbStores.get(name);
+}
+function makeIdbStore(name) {
   let dbp;
   const db = () => (dbp ||= new Promise((res, rej) => {
     const r = indexedDB.open(name, 1);
     r.onupgradeneeded = () => { if (!r.result.objectStoreNames.contains("urls")) r.result.createObjectStore("urls", { keyPath: "url" }); };
-    r.onsuccess = () => { r.result.onversionchange = () => { r.result.close(); dbp = null; }; res(r.result); }; r.onerror = () => rej(r.error);
+    r.onsuccess = () => { r.result.onversionchange = () => { r.result.close(); dbp = null; }; r.result.onclose = () => { dbp = null; }; res(r.result); }; r.onerror = () => { dbp = null; rej(r.error); };
   }));
   const req = async (mode, fn) => { const d = await db(); return new Promise((res, rej) => { const t = d.transaction("urls", mode); const q = fn(t.objectStore("urls")); t.oncomplete = () => res(q.result); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error || new Error("storage write aborted (disk full?)")); }); };
   return {
     has: async (url) => (await req("readonly", (st) => st.getKey(url))) !== undefined,
     keys: async () => (await req("readonly", (st) => st.getAllKeys())).map(String),
-    put: async (url, blob, json) => { const data = json ? JSON.parse(await blob.text()) : await blob.arrayBuffer(); await req("readwrite", (st) => st.put({ url, data })); },
+    put: async (url, src, json) => {
+      const buf = src instanceof ArrayBuffer ? src : await src.arrayBuffer();
+      const data = json ? JSON.parse(new TextDecoder().decode(buf)) : buf;
+      await req("readwrite", (st) => st.put({ url, data }));
+    },
     json: async (url) => { const r = await req("readonly", (st) => st.get(url)); const d = r?.data; return d instanceof ArrayBuffer ? JSON.parse(new TextDecoder().decode(d)) : d; },
     del: (url) => req("readwrite", (st) => st.delete(url)),
     blob: async (url) => { const d = (await req("readonly", (st) => st.get(url)))?.data; return d == null ? null : new Blob([d instanceof ArrayBuffer || ArrayBuffer.isView(d) ? d : JSON.stringify(d)]); },
@@ -1326,64 +1365,118 @@ async function cacheStore(name) {
   return {
     has: async (url) => !!(await c.match(url)),
     keys: async () => (await c.keys()).map((r) => r.url),
-    put: (url, blob, json) => c.put(url, new Response(blob, { headers: { "Content-Type": json ? "application/json" : blob.type || "application/octet-stream" } })),
+    put: (url, src, json) => c.put(url, new Response(src, { headers: { "Content-Type": json ? "application/json" : src.type || "application/octet-stream" } })),
     json: async (url) => (await c.match(url)).json(),
     blob: async (url) => (await c.match(url))?.blob() ?? null,
     del: (url) => c.delete(url),
+    putResponse: (url, res) => c.put(url, res),
   };
 }
-async function downloadModel(q, signal) {
+const DL_PARALLEL = 6; // files fetched at once; HF serves over HTTP/2, so more lanes keep the line busy
+const sleepFor = (ms, signal) => new Promise((res, rej) => {
+  const t = setTimeout(res, ms);
+  signal?.addEventListener("abort", () => { clearTimeout(t); rej(new DOMException("Aborted", "AbortError")); }, { once: true });
+});
+// Reads a response into one ArrayBuffer, counting bytes as they arrive (no chunk list + copies when the size is known).
+async function readAll(r, count) {
+  const len = +r.headers.get("content-length") || 0, reader = r.body.getReader();
+  if (len && !r.headers.get("content-encoding")) {
+    let buf = new Uint8Array(len), at = 0;
+    for (;;) {
+      const { done, value } = await reader.read(); if (done) break;
+      if (at + value.length > buf.length) { const big = new Uint8Array(Math.max(buf.length * 2, at + value.length)); big.set(buf.subarray(0, at)); buf = big; }
+      buf.set(value, at); at += value.length; count(value.length);
+    }
+    return at === buf.length ? buf.buffer : buf.slice(0, at).buffer;
+  }
+  const chunks = []; let n = 0;
+  for (;;) { const { done, value } = await reader.read(); if (done) break; chunks.push(value); n += value.length; count(value.length); }
+  const out = new Uint8Array(n); let at = 0; for (const c of chunks) { out.set(c, at); at += c.length; }
+  return out.buffer;
+}
+const dlRate = (q) => {
+  const secs = (performance.now() - (q.t0 || performance.now())) / 1000, got = q.done - (q.startDone || 0);
+  if (secs < 2 || got <= 0) return "";
+  const rate = got / secs, left = (q.total - q.done) / rate;
+  return ` · ${gb(rate)}/s · ${left > 90 ? Math.round(left / 60) + " min" : Math.max(1, Math.round(left)) + " s"} left`;
+};
+async function downloadModel(q, outerSignal) {
   const rec = APP_CONFIG.model_list.find((m) => m.model_id === q.id);
   if (!rec) throw new Error("unknown model");
   const base = cleanModelUrl(rec.model);
-  const open = (n) => (useCacheApi() ? cacheStore(n) : idbStore(n));
-  const [cfgC, modelC, wasmC] = await Promise.all(["webllm/config", "webllm/model", "webllm/wasm"].map(open));
+  const [cfgC, modelC, wasmC] = await Promise.all(["webllm/config", "webllm/model", "webllm/wasm"].map(openStore));
+  // One failing file stops the other lanes too, instead of letting them carry on in the background.
+  const ctl = new AbortController(), signal = ctl.signal;
+  outerSignal?.addEventListener("abort", () => ctl.abort(), { once: true });
+  if (outerSignal?.aborted) ctl.abort();
+  // Fetches one file into storage, retrying dropped connections and server hiccups (not 404s).
   // json: the stored form WebLLM expects (only the weight index is kept as parsed JSON in IndexedDB).
   const grab = async (store, url, onBytes, as, storeAsJson = false) => {
     if (!(await store.has(url))) {
-      const r = await realFetch(url, { signal });
-      if (!r.ok) throw Object.assign(new Error(`HTTP ${r.status} for ${url.split("/").pop()}`), { status: r.status });
-      const type = r.headers.get("content-type") || "application/octet-stream";
-      let blob;
-      if (onBytes && r.body) {
-        const reader = r.body.getReader(), chunks = [];
-        for (;;) { const { done, value } = await reader.read(); if (done) break; chunks.push(value); onBytes(value.byteLength); }
-        blob = new Blob(chunks, { type });
-      } else blob = await r.blob();
-      await store.put(url, blob, storeAsJson);
+      for (let attempt = 0; ; attempt++) {
+        let counted = 0;
+        const count = (n) => { counted += n; onBytes?.(n); };
+        try {
+          const r = await realFetch(url, { signal });
+          if (!r.ok) throw Object.assign(new Error(`HTTP ${r.status} for ${url.split("/").pop()}`), { status: r.status });
+          const type = r.headers.get("content-type") || "application/octet-stream";
+          if (store.putResponse && !storeAsJson && r.body) {
+            // Cache Storage: stream straight to disk, nothing held in memory.
+            const body = r.body.pipeThrough(new TransformStream({ transform(c, out) { count(c.byteLength); out.enqueue(c); } }));
+            await store.putResponse(url, new Response(body, { headers: { "Content-Type": type } }));
+          } else {
+            await store.put(url, r.body ? await readAll(r, count) : await r.arrayBuffer(), storeAsJson);
+          }
+          break;
+        } catch (e) {
+          if (counted) onBytes?.(-counted); // this attempt's bytes start over
+          const fatal = e?.name === "AbortError" || signal.aborted || (e?.status && e.status !== 429 && e.status < 500) || /quota/i.test(e?.name + e?.message);
+          if (fatal || attempt >= 4) throw e;
+          await sleepFor(800 * 2 ** attempt, signal); // 0.8, 1.6, 3.2, 6.4 s
+        }
+      }
     }
     return as === "json" ? store.json(url) : null;
   };
-  let chatName = "mlc-chat-config.json";
-  if (rec.model_manifest) {
-    const man = await grab(cfgC, new URL(rec.model_manifest, base).href, null, "json");
-    if (man?.chat_config) chatName = man.chat_config;
+  try {
+    let chatName = "mlc-chat-config.json";
+    if (rec.model_manifest) {
+      const man = await grab(cfgC, new URL(rec.model_manifest, base).href, null, "json");
+      if (man?.chat_config) chatName = man.chat_config;
+    }
+    const cfg = await grab(cfgC, new URL(chatName, base).href, null, "json");
+    const tok = (cfg.tokenizer_files || []).includes("tokenizer.json") ? "tokenizer.json" : "tokenizer.model";
+    const tUrl = new URL("tensor-cache.json", base).href;
+    let manifest;
+    const [, m] = await Promise.all([
+      grab(modelC, new URL(tok, base).href),
+      grab(modelC, tUrl, null, "json", true).catch(async (e) => {
+        if (e.status !== 404) throw e; // older repos name it ndarray-cache.json
+        const r = await realFetch(new URL("ndarray-cache.json", base).href, { signal });
+        if (!r.ok) throw new Error("no weight index (tensor-cache.json) found");
+        await modelC.put(tUrl, await r.arrayBuffer(), true);
+        return modelC.json(tUrl);
+      }),
+    ]);
+    manifest = m;
+    const shards = manifest.records || [];
+    q.total = shards.reduce((n, r) => n + (r.nbytes || 0), 0); q.done = 0;
+    const cached = new Set(await modelC.keys());
+    const todo = [];
+    for (const r of shards) { const u = new URL(r.dataPath, base).href; if (cached.has(u)) q.done += r.nbytes || 0; else todo.push({ u, n: r.nbytes || 0 }); }
+    q.startDone = q.done; q.t0 = performance.now();
+    renderDl();
+    // Biggest first, so no lane is left with one huge file at the end; each lane takes the next file when free.
+    todo.sort((a, b) => b.n - a.n);
+    let next = 0;
+    const lane = async () => { while (next < todo.length) { const { u } = todo[next++]; await grab(modelC, u, (n) => { q.done += n; renderDl(true); q.onProgress?.(); }); } };
+    const lib = rec.model_lib && !/localhost|local-model\.invalid/.test(rec.model_lib) ? grab(wasmC, rec.model_lib) : null;
+    await Promise.all([...Array.from({ length: Math.min(DL_PARALLEL, todo.length) }, lane), lib]);
+    q.done = q.total;
+  } catch (e) {
+    ctl.abort();
+    throw e;
   }
-  const cfg = await grab(cfgC, new URL(chatName, base).href, null, "json");
-  const tok = (cfg.tokenizer_files || []).includes("tokenizer.json") ? "tokenizer.json" : "tokenizer.model";
-  await grab(modelC, new URL(tok, base).href);
-  const tUrl = new URL("tensor-cache.json", base).href;
-  let manifest;
-  try { manifest = await grab(modelC, tUrl, null, "json", true); }
-  catch (e) {
-    if (e.status !== 404) throw e; // older repos name it ndarray-cache.json
-    const r = await realFetch(new URL("ndarray-cache.json", base).href, { signal });
-    if (!r.ok) throw new Error("no weight index (tensor-cache.json) found");
-    await modelC.put(tUrl, await r.blob(), true);
-    manifest = await modelC.json(tUrl);
-  }
-  const shards = manifest.records || [];
-  q.total = shards.reduce((n, r) => n + (r.nbytes || 0), 0); q.done = 0;
-  const cached = new Set(await modelC.keys());
-  const todo = [];
-  for (const r of shards) { const u = new URL(r.dataPath, base).href; if (cached.has(u)) q.done += r.nbytes || 0; else todo.push(u); }
-  renderDl();
-  // A few shards at a time is fastest without hogging the connection.
-  let next = 0;
-  const worker = async () => { while (next < todo.length) { const u = todo[next++]; await grab(modelC, u, (n) => { q.done += n; renderDl(true); }); } };
-  await Promise.all([worker(), worker(), worker()]);
-  if (rec.model_lib && !/localhost|local-model\.invalid/.test(rec.model_lib)) await grab(wasmC, rec.model_lib);
-  q.done = q.total;
 }
 
 // ---- Diagnostics: remember what the loader was doing when it failed ----
@@ -1550,7 +1643,7 @@ async function checkGPU() {
   });
   // Instant start: if the model you used last time is already downloaded, load it right away.
   try {
-    if (showCrashNotice()) {} // don't reload straight into whatever crashed it
+    if (await showCrashNotice()) {} // don't reload straight into whatever crashed it
     else if (savedModel && modelSel.value === savedModel && await webllm.hasModelInCache(savedModel, APP_CONFIG)) {
       setStatus("Loading your last model from the browser cache…");
       loadBtn.click();
@@ -1568,7 +1661,8 @@ $("appVer").title = "Version of this page, and of the library that runs the mode
 }
 
 // Shown once after the browser restarted the page by itself. Returns true if it was shown.
-function showCrashNotice() {
+async function showCrashNotice() {
+  if (lastLife && await stillAlive(lastLife.id)) lastLife = null; // a duplicated tab, not a crash
   const died = lastLife && lastLife.phase !== "idle" ? lastLife : null;
   if (!died && !wasDiscarded && !lastLife) return false;
   lastLife = null;
@@ -1659,6 +1753,27 @@ async function ensureModels(ids, force = false) {
       lastProgress = r.text;
       setStatus((ids.length > 1 ? `Loading ${ids.length} models. ` : "") + r.text);
     };
+    // Download what's missing with the page's own downloader first (6 lanes, retries, straight to disk),
+    // then WebLLM finds everything in storage and only has to load it.
+    for (const id of ids) {
+      if (downloaded.has(id)) continue;
+      if (storageBlocked) throw new Error(BLOCKED_MSG);
+      if (queueItem(id)) cancelDownload(id); // take it over from the background queue; finished files are kept
+      const q = { id, done: 0, total: 0 };
+      q.onProgress = () => {
+        if (performance.now() - (q.shown || 0) < 250) return; q.shown = performance.now();
+        bar.style.width = `${Math.round((q.done / (q.total || 1)) * 100)}%`;
+        setStatus(`Downloading ${pretty(id)}: ${gb(q.done)} of ${gb(q.total)}${dlRate(q)}`);
+      };
+      setStatus(`Downloading ${pretty(id)}…`);
+      loadDlCtrl = new AbortController();
+      try { await downloadModel(q, loadDlCtrl.signal); await refreshDownloaded(); }
+      catch (e) {
+        if (e?.name === "AbortError") throw e; // Clear storage stopped it
+        if (e?.status === 404 || /quota/i.test(String(e?.name) + e?.message)) throw e; // the loader would hit the same wall: report it
+        console.warn("Fast download failed, letting WebLLM fetch the model", e);
+      }
+    }
     const arg = ids.length === 1 ? ids[0] : ids;
     if (!engine) {
       engine = await createEngine(arg, { initProgressCallback: progress, appConfig: APP_CONFIG });
@@ -1681,6 +1796,7 @@ async function ensureModels(ids, force = false) {
     markCached();
     return true;
   } catch (e) {
+    if (e?.name === "AbortError") { bar.style.width = "0"; input.disabled = wasDisabled; setStatus("Loading stopped."); return false; }
     console.error(e);
     bar.style.width = "0";
     input.disabled = wasDisabled;
@@ -2138,9 +2254,11 @@ self.addEventListener("fetch", (e) => {
 $("pkgSingle").addEventListener("click", async () => {
   const files = chosenFiles(); const start = startPage(files);
   const saved = projectFiles;
-  projectFiles = [...files.filter((f) => f.name !== start.name), { ...start, ext: "html" }]; // assemble against the chosen files
-  let html = assemblePage({ name: start.name, content: start.content }).html;
-  projectFiles = saved;
+  let html;
+  try {
+    projectFiles = [...files.filter((f) => f.name !== start.name), { ...start, ext: "html" }]; // assemble against the chosen files
+    html = assemblePage({ name: start.name, content: start.content }).html;
+  } finally { projectFiles = saved; }
   const icon = "data:image/svg+xml," + encodeURIComponent(iconSvg());
   html = pwaHead(html, { manifestHref: "data:application/manifest+json," + encodeURIComponent(manifestFor(start.name, [{ src: icon, sizes: "any", type: "image/svg+xml" }])), iconHref: icon, touchIconHref: icon, offline: false });
   downloadBlob(new Blob([html], { type: "text/html;charset=utf-8" }), `${slug($("pkgName").value)}-${pkgVersion()}.html`);
@@ -2861,7 +2979,7 @@ function systemContent(base = persona.prompt, model = loadedModel) {
 function hideToolMarkup(a) {
   const tools = activeTools();
   if (!tools.length) return a;
-  const i = a.search(new RegExp(`<tool_call>|<(?:${tools.map((t) => t.name).join("|")})>|^\\s*\\{\\s*"name"\\s*:`));
+  const i = a.search(new RegExp(`<tool_call>|<(?:${tools.map((t) => t.name).join("|")})>(?=\\s*(?:\\{|$))|^\\s*\\{\\s*"name"\\s*:`));
   if (i < 0) return a;
   const before = a.slice(0, i).trimEnd();
   return (before ? before + "\n" : "") + "Using a tool…";
@@ -2874,7 +2992,7 @@ function findToolCall(answer) {
   // Also <ask_user>{...}</ask_user>: the tool's name used as the tag, with just the arguments inside.
   let tagName = null;
   if (!m) {
-    m = answer.match(new RegExp(`<(${tools.map((t) => t.name).join("|")})>\\s*([\\s\\S]*?)\\s*(?:</\\1>|$)`));
+    m = answer.match(new RegExp(`<(${tools.map((t) => t.name).join("|")})>\\s*(\\{[\\s\\S]*?)\\s*(?:</\\1>|$)`));
     if (m) { tagName = m[1]; m = Object.assign([m[0], m[2]], { index: m.index }); }
   }
   let raw = m ? m[1] : (answer.trim().startsWith("{") ? answer.trim() : null);
@@ -3333,7 +3451,7 @@ $("ownAdd").addEventListener("click", addOwnModel);
 async function removeCustom(id) {
   const c = customModels.find((x) => x.record.model_id === id); if (!c) return;
   if (!(await ask(`Remove "${id}" from your models and delete its stored files?`, "Remove", true))) return;
-  try { await webllm.deleteModelAllInfoInCache(id, APP_CONFIG); } catch {}
+  await deleteModelFiles(id);
   // Also files copied in from a folder.
   const prefix = LOCAL_HOST + encodeURIComponent(id) + "/";
   for (const name of ["webllm/model", "webllm/config", "webllm/wasm"]) {

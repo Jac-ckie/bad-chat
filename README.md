@@ -52,7 +52,7 @@ page itself, because embedded views often block the browser's own pop-ups).
 **Models**: click the model button at the top of the sidebar to open the model library. Search,
 group by family, size, type or thinking, and filter by any of these (plus *Downloaded only*).
 Each model is one row; its variants (quantization, short-context builds) are the small buttons in
-it. **Download** adds a model to the download queue: downloads run one at a time in the
+it. **Download** adds a model to the download queue: downloads run one after another in the
 background while you keep chatting, show progress in the sidebar, can be cancelled, and resume
 when you reopen the page. **Use** switches to a model (downloading it if needed). Downloaded models
 can be deleted again. **Save to device** (on a downloaded model's row in the library) copies the model's files out of the browser onto your disk: into a folder you choose in Chrome/Edge, or as one `.zip` in other browsers (up to about 4 GB). The result is a normal MLC model folder plus `local-llm-model.json`, which records where each file belongs. **Import folder…** / **Import .zip…** at the bottom of the library put it back, on this or another computer, without downloading it again (handy as a backup, for offline machines, or after Clear storage). **Clear storage** (under the model button in the sidebar, and at the bottom of the model library, which also shows how much space the site uses) removes every downloaded model at once, whether the page was opened as a file or served; chats and settings are kept. Downloaded (or used) models stay saved in this browser across restarts until you delete them or clear the site's data; note that opening the page as a file and from `localhost` counts as two different sites with separate storage. Models your GPU can't run (16-bit shaders missing) are marked. The model you
@@ -149,6 +149,12 @@ remembers the last version you packaged and suggests the next one (1.0.0 → 1.0
 
 ### Changes
 
+- **1.2.0**: faster, sturdier downloads: 6 files at a time (largest first) instead of 3, written
+  straight to storage, with automatic retries when a connection drops; speed and time left are shown;
+  **Use** on a model that isn't downloaded goes through the same downloader. Review fixes: Clear storage
+  stops a download started by Use; Save to device handles one file at a time; removing your own model
+  keeps a model library it shares with a built-in model; duplicating the tab no longer shows a false
+  "page restarted" notice; a tool tag mentioned in plain text isn't run as a tool call.
 - **1.1.1**: deleting the only remaining chat in History works (it used to stay until Delete all).
 - **1.1.0**: "Use your own model" moved into the model library: **Import folder…** takes any MLC
   model folder as well as saved models, a web address can be pasted into the search box, and your
